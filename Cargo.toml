@@ -1,0 +1,21 @@
+[package]
+name = "brightness-control"
+version = "2.0.0"
+edition = "2024"
+description = "Modern multi-monitor Brightness Control GUI built with eframe and egui"
+license = "MIT"
+
+[dependencies]
+auto-launch = "0.6.0"
+ddc-hi = "0.4.1"
+eframe = "0.38.0"
+egui = "0.38.0"
+image = { version = "0.25.10", default-features = false, features = ["ico", "png"] }
+open = "5.4.5"
+ureq = "3.5.2"
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+brightness = { version = "0.8.0", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.34"
