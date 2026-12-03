@@ -33,12 +33,13 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport,
+        centered: true,
         ..Default::default()
     };
 
     eframe::run_native(
         "Brightness Control",
         options,
-        Box::new(move |cc| Ok(Box::new(BrightnessApp::new(backend, cc)))),
+        Box::new(move |cc| Ok(Box::new(BrightnessApp::new(backend, &cc.egui_ctx)))),
     )
 }

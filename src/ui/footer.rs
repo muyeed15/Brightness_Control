@@ -1,4 +1,4 @@
-//! Bottom footer bar with version/update status and Settings / Check Update actions.
+//! Bottom footer bar with version status and Settings and Check Update buttons.
 
 use egui::{Align, Layout, RichText, Ui};
 
@@ -13,7 +13,7 @@ pub enum FooterAction {
     None,
     /// Open the Settings sub-view.
     OpenSettings,
-    /// Open the Updates sub-view / check for updates.
+    /// Open the Updates sub-view.
     OpenUpdates,
 }
 
@@ -69,13 +69,13 @@ mod tests {
 
     #[test]
     fn footer_shows_updates_available_only_for_available_status() {
-        let current = Version::new(2, 0, 0, None);
+        let current = Version::new(2, 0, 0);
 
         assert_eq!(
             footer_status_text(
                 &current,
                 &UpdateStatus::Available {
-                    latest: Version::new(2, 1, 0, None),
+                    latest: Version::new(2, 1, 0),
                 }
             ),
             ("Updates are available!".to_owned(), true)
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn footer_shows_version_for_all_non_available_states() {
-        let current = Version::new(2, 0, 0, None);
+        let current = Version::new(2, 0, 0);
         let expected = ("Version: 2.0.0".to_owned(), false);
 
         assert_eq!(footer_status_text(&current, &UpdateStatus::Idle), expected);

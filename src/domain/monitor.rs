@@ -30,6 +30,7 @@ pub struct Brightness(u8);
 
 impl Brightness {
     /// Minimum allowed brightness percentage.
+    #[cfg(any(target_os = "macos", test))]
     pub const MIN: u8 = 0;
     /// Maximum allowed brightness percentage.
     pub const MAX: u8 = 100;
@@ -83,8 +84,23 @@ pub struct MonitorInfo {
     pub name: String,
     /// Whether this monitor is the primary OS display.
     pub is_primary: bool,
-    /// Current brightness level.
-    pub brightness: Brightness,
+    /// Hardware brightness capability and current level when available.
+    pub brightness: BrightnessControl,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrightnessControl {
+    Available(Brightness),
+    Unavailable,
+}
+
+impl BrightnessControl {
+    pub fn level(&self) -> Option<Brightness> {
+        match self {
+            Self::Available(level) => Some(*level),
+            Self::Unavailable => None,
+        }
+    }
 }
 
 #[cfg(test)]

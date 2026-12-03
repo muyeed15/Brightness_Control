@@ -1,7 +1,7 @@
 //! In-memory mock backend for UI development and testing.
 
 use crate::backend::{BackendError, BrightnessBackend};
-use crate::domain::monitor::{Brightness, MonitorId, MonitorInfo};
+use crate::domain::monitor::{Brightness, BrightnessControl, MonitorId, MonitorInfo};
 use crate::domain::updater::{UpdateStatus, Version};
 
 /// Simulated [`BrightnessBackend`] with 3 realistic monitors and cycled update states.
@@ -21,19 +21,19 @@ impl MockBackend {
                     id: MonitorId::new("builtin-0"),
                     name: "Built-in Display".to_owned(),
                     is_primary: true,
-                    brightness: Brightness::new(75),
+                    brightness: BrightnessControl::Available(Brightness::new(75)),
                 },
                 MonitorInfo {
                     id: MonitorId::new("dp-1"),
                     name: "Dell U2723QE".to_owned(),
                     is_primary: false,
-                    brightness: Brightness::new(65),
+                    brightness: BrightnessControl::Available(Brightness::new(65)),
                 },
                 MonitorInfo {
                     id: MonitorId::new("hdmi-1"),
                     name: "LG UltraGear 27\"".to_owned(),
                     is_primary: false,
-                    brightness: Brightness::new(80),
+                    brightness: BrightnessControl::Unavailable,
                 },
             ],
             update_check_count: 0,
@@ -49,33 +49,34 @@ impl Default for MockBackend {
 }
 
 impl BrightnessBackend for MockBackend {
-    fn list_monitors(&self) -> Result<Vec<MonitorInfo>, BackendError> {
-        Ok(self.monitors.clone())
+    fn initial_monitors(&self) -> Option<Vec<MonitorInfo>> {
+        Some(self.monitors.clone())
     }
 
     fn set_brightness(
         &mut self,
         id: &MonitorId,
         brightness: Brightness,
-    ) -> Result<(), BackendError> {
+    ) -> Result<Option<u64>, BackendError> {
         let monitor = self
             .monitors
             .iter_mut()
             .find(|m| &m.id == id)
             .ok_or_else(|| BackendError::new(format!("Monitor '{id}' not found")))?;
-        monitor.brightness = brightness;
-        Ok(())
+        let BrightnessControl::Available(level) = &mut monitor.brightness else {
+            return Err(BackendError::new("Brightness control is unavailable"));
+        };
+        *level = brightness;
+        Ok(None)
     }
 
     fn check_updates(&mut self, current: &Version) -> UpdateStatus {
         let status = match self.update_check_count % 3 {
             0 => UpdateStatus::UpToDate,
             1 => UpdateStatus::Available {
-                latest: Version::new(current.major, current.minor + 1, 0, None),
+                latest: Version::new(current.major, current.minor.saturating_add(1), 0),
             },
-            _ => UpdateStatus::Failed(
-                "Simulated network timeout while contacting GitHub Releases.".to_owned(),
-            ),
+            _ => UpdateStatus::Failed("Could not reach the update service (simulated).".to_owned()),
         };
         self.update_check_count = self.update_check_count.wrapping_add(1);
         status

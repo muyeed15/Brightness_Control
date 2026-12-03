@@ -2,10 +2,16 @@
 
 pub mod autostart;
 pub mod ddc;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod linux_drm;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod mock;
 pub mod updater;
+#[cfg(windows)]
+mod windows;
 
 use std::fmt;
 
@@ -36,20 +42,37 @@ impl fmt::Display for BackendError {
 
 impl std::error::Error for BackendError {}
 
+pub enum MonitorEvent {
+    Scan(Result<Vec<MonitorInfo>, BackendError>),
+    BrightnessWritten {
+        id: MonitorId,
+        request: u64,
+        confirmed: Option<Brightness>,
+        result: Result<(), BackendError>,
+    },
+}
+
 /// Abstraction over platform brightness control and update services.
 ///
 /// Real OS backends (DDC/CI, WMI, CoreGraphics) can implement this trait
 /// without requiring any changes to the UI or application state layer.
 pub trait BrightnessBackend {
-    /// Returns all currently available display monitors.
-    fn list_monitors(&self) -> Result<Vec<MonitorInfo>, BackendError>;
+    /// Returns an immediate startup inventory for an in-memory backend.
+    fn initial_monitors(&self) -> Option<Vec<MonitorInfo>> {
+        None
+    }
 
-    /// Sets the brightness of the specified monitor.
+    /// Receives results from background discovery and hardware writes.
+    fn poll_monitor_event(&mut self) -> Result<Option<MonitorEvent>, BackendError> {
+        Ok(None)
+    }
+
+    /// Sets brightness, returning a request ID for an asynchronous write.
     fn set_brightness(
         &mut self,
         id: &MonitorId,
         brightness: Brightness,
-    ) -> Result<(), BackendError>;
+    ) -> Result<Option<u64>, BackendError>;
 
     /// Checks whether a newer application version is available.
     fn check_updates(&mut self, current: &Version) -> UpdateStatus;

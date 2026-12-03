@@ -70,23 +70,29 @@ fn show_preferences_card(
         ui.add_space(10.0);
 
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.set_max_width((ui.available_width() - 56.0).max(140.0));
-                ui.label(
-                    RichText::new("Launch at Startup")
-                        .size(13.5)
-                        .strong()
-                        .color(palette.text_primary),
-                );
-                ui.label(
-                    RichText::new("Automatically open Brightness Control when you sign in")
-                        .size(11.5)
-                        .color(palette.text_secondary),
-                );
-            });
+            let label = ui
+                .vertical(|ui| {
+                    ui.set_max_width((ui.available_width() - 56.0).max(140.0));
+                    let label = ui.label(
+                        RichText::new("Launch at Startup")
+                            .size(13.5)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    ui.label(
+                        RichText::new("Automatically open Brightness Control when you sign in")
+                            .size(11.5)
+                            .color(palette.text_secondary),
+                    );
+                    label
+                })
+                .inner;
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if toggle_switch(ui, palette, &mut settings.launch_at_startup).changed() {
+                if toggle_switch(ui, palette, &mut settings.launch_at_startup)
+                    .labelled_by(label.id)
+                    .changed()
+                {
                     result.launch_at_startup_changed = Some(settings.launch_at_startup);
                 }
             });
@@ -183,12 +189,19 @@ fn show_about_card(ui: &mut Ui, palette: &ThemePalette, version: &Version) {
                     .size(12.0)
                     .color(palette.text_secondary),
             );
-            ui.hyperlink_to(
-                RichText::new("https://github.com/muyeed15/")
-                    .size(12.0)
-                    .color(palette.accent_text),
-                "https://github.com/muyeed15/",
-            );
+            ui.scope(|ui| {
+                // egui uses the interaction stroke width for the link underline.
+                let widgets = &mut ui.visuals_mut().widgets;
+                widgets.inactive.fg_stroke.width = 0.0;
+                widgets.hovered.fg_stroke.width = 0.0;
+                widgets.active.fg_stroke.width = 0.0;
+                ui.hyperlink_to(
+                    RichText::new("muyeed15/Brightness_Control")
+                        .size(12.0)
+                        .color(palette.accent_text),
+                    "https://github.com/muyeed15/Brightness_Control",
+                );
+            });
         });
 
         ui.add_space(4.0);
@@ -198,4 +211,62 @@ fn show_about_card(ui: &mut Ui, palette: &ThemePalette, version: &Version) {
                 .color(palette.text_muted),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_link_has_no_underline_and_still_opens() {
+        let ctx = egui::Context::default();
+        let palette = ThemePalette::for_mode(ThemeMode::Dark);
+        let render = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    show_about_card(ui, &palette, &Version::new(2, 0, 0));
+                },
+            );
+            output.textures_delta.clear();
+            let link = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text)
+                        if text.galley.text() == "muyeed15/Brightness_Control" =>
+                    {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .expect("GitHub link should be visible");
+            assert!(link.underline.is_empty());
+            (
+                link.pos + link.galley.rect.center().to_vec2(),
+                output.platform_output,
+            )
+        };
+
+        let (pos, _) = render(vec![]);
+        let (_, hover) = render(vec![egui::Event::PointerMoved(pos)]);
+        assert_eq!(hover.cursor_icon, egui::CursorIcon::PointingHand);
+
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render(vec![click(true)]);
+        let (_, release) = render(vec![click(false)]);
+        assert!(release.commands.iter().any(|command| matches!(
+            command,
+            egui::OutputCommand::OpenUrl(url)
+                if url.url == "https://github.com/muyeed15/Brightness_Control"
+        )));
+    }
 }

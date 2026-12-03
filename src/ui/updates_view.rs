@@ -21,6 +21,13 @@ pub enum UpdatesAction {
     PreviewStatus(UpdateStatus),
 }
 
+#[derive(Clone, Copy)]
+pub enum DownloadStatus {
+    Idle,
+    Opening,
+    Failed,
+}
+
 /// Renders the Updates sub-view and returns any [`UpdatesAction`] triggered.
 pub fn show(
     ui: &mut Ui,
@@ -28,6 +35,7 @@ pub fn show(
     current_version: &Version,
     status: &UpdateStatus,
     is_mock: bool,
+    download: DownloadStatus,
 ) -> UpdatesAction {
     let mut action = UpdatesAction::None;
 
@@ -50,7 +58,15 @@ pub fn show(
     ScrollArea::vertical()
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            show_version_card(ui, palette, current_version, status, &mut action);
+            show_version_card(
+                ui,
+                palette,
+                current_version,
+                status,
+                is_mock,
+                download,
+                &mut action,
+            );
             if is_mock {
                 ui.add_space(10.0);
                 show_preview_card(ui, palette, current_version, status, &mut action);
@@ -65,6 +81,8 @@ fn show_version_card(
     palette: &ThemePalette,
     current_version: &Version,
     status: &UpdateStatus,
+    is_mock: bool,
+    download: DownloadStatus,
     action: &mut UpdatesAction,
 ) {
     card(ui, palette, |ui| {
@@ -85,7 +103,12 @@ fn show_version_card(
             });
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if action_button(ui, palette, "Check for Updates", true).clicked() {
+                let check = ui
+                    .add_enabled_ui(is_mock || *status != UpdateStatus::Checking, |ui| {
+                        action_button(ui, palette, "Check for Updates", true)
+                    })
+                    .inner;
+                if check.clicked() {
                     *action = UpdatesAction::CheckForUpdates;
                 }
             });
@@ -95,7 +118,7 @@ fn show_version_card(
         ui.separator();
         ui.add_space(10.0);
 
-        render_status_panel(ui, palette, current_version, status, action);
+        render_status_panel(ui, palette, current_version, status, download, action);
     });
 }
 
@@ -104,6 +127,7 @@ fn render_status_panel(
     palette: &ThemePalette,
     current_version: &Version,
     status: &UpdateStatus,
+    download: DownloadStatus,
     action: &mut UpdatesAction,
 ) {
     match status {
@@ -132,7 +156,7 @@ fn render_status_panel(
             ui.add_space(4.0);
             ui.label(
                 RichText::new(format!(
-                    "You are running the latest version ({current_version})."
+                    "No newer release found for version {current_version}."
                 ))
                 .size(12.5)
                 .color(palette.text_secondary),
@@ -160,17 +184,29 @@ fn render_status_panel(
                 });
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if action_button(ui, palette, "Download", true).clicked() {
+                    let opening = matches!(download, DownloadStatus::Opening);
+                    let label = if opening { "Opening…" } else { "Download" };
+                    let button = ui
+                        .add_enabled_ui(!opening, |ui| action_button(ui, palette, label, true))
+                        .inner;
+                    if button.clicked() {
                         *action = UpdatesAction::Download;
                     }
                 });
             });
+            if matches!(download, DownloadStatus::Failed) {
+                ui.label(
+                    RichText::new("Could not open the download page.")
+                        .size(12.5)
+                        .color(palette.danger),
+                );
+            }
         }
         UpdateStatus::Failed(reason) => {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_max_width((ui.available_width() - 96.0).max(160.0));
-                    status_badge(ui, "Connection Failed", palette.danger_bg, palette.danger);
+                    status_badge(ui, "Check failed", palette.danger_bg, palette.danger);
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(reason)
@@ -215,12 +251,16 @@ fn show_preview_card(
             (
                 "Update Available",
                 UpdateStatus::Available {
-                    latest: Version::new(current_version.major, current_version.minor + 1, 0, None),
+                    latest: Version::new(
+                        current_version.major,
+                        current_version.minor.saturating_add(1),
+                        0,
+                    ),
                 },
             ),
             (
                 "Connection Failed",
-                UpdateStatus::Failed("Unable to reach GitHub Releases (simulated).".to_owned()),
+                UpdateStatus::Failed("Could not reach the update service (simulated).".to_owned()),
             ),
             ("Checking", UpdateStatus::Checking),
             ("Idle", UpdateStatus::Idle),

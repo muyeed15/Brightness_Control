@@ -2,20 +2,46 @@
 name = "brightness-control"
 version = "2.0.0"
 edition = "2024"
+rust-version = "1.95"
 description = "Modern multi-monitor Brightness Control GUI built with eframe and egui"
 license = "MIT"
 
 [dependencies]
-auto-launch = "0.6.0"
-ddc-hi = "0.4.1"
+ddc-hi = { version = "0.4.1", default-features = false }
 eframe = "0.38.0"
 egui = "0.38.0"
 image = { version = "0.25.10", default-features = false, features = ["ico", "png"] }
 open = "5.4.5"
+semver = "1"
+
+[target.'cfg(not(windows))'.dependencies]
 ureq = "3.5.2"
 
-[target.'cfg(any(target_os = "linux", windows))'.dependencies]
-brightness = { version = "0.8.0", default-features = false }
+[target.'cfg(target_os = "macos")'.dependencies]
+ddc = "0.2.2"
+ddc-hi = { version = "0.4.1", default-features = false, features = ["ddc-macos"] }
+ddc-macos = "0.2.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSScreen"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSDictionary", "NSString", "NSValue"] }
+tempfile = "3"
 
-[target.'cfg(windows)'.build-dependencies]
-winresource = "0.1.34"
+[target.'cfg(target_os = "linux")'.dependencies]
+ddc-i2c = { version = "0.2.2", features = ["with-linux"] }
+fontique = { version = "0.13", default-features = false, features = ["fontconfig-dlopen"] }
+tempfile = "3"
+zbus = "5.8"
+
+[target.'cfg(windows)'.dependencies]
+auto-launch = "0.6.0"
+brightness = { version = "0.8.0", default-features = false }
+ddc-hi = { version = "0.4.1", default-features = false, features = ["ddc-winapi"] }
+ddc-winapi = "0.2.2"
+ureq = { version = "3.5.2", default-features = false, features = ["gzip", "native-tls-no-default"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
+[patch.crates-io]
+ddc-macos = { path = "vendor/ddc-macos" }
