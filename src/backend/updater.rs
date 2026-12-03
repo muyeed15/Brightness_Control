@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
-use crate::domain::updater::{UpdateStatus, Version};
+use crate::domain::updater::{UpdateStatus, Version, parse_release_version};
 
 /// Remote version manifest URL matching the original application.
 pub const VERSION_URL: &str =
@@ -14,6 +14,7 @@ pub const VERSION_URL: &str =
 pub const DOWNLOAD_URL: &str = "https://sourceforge.net/projects/brightness-control/";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const VERSION_BODY_LIMIT: u64 = 1024;
 
 /// Background-threaded update checker using `ureq` and `std::sync::mpsc`.
 #[derive(Default)]
@@ -35,14 +36,18 @@ impl UpdateChecker {
         }
 
         let (tx, rx) = mpsc::channel();
-        self.receiver = Some(rx);
-
-        thread::spawn(move || {
-            let status = fetch_update_status(&current);
-            let _ = tx.send(status);
-        });
-
-        UpdateStatus::Checking
+        match thread::Builder::new()
+            .name("update-check".to_owned())
+            .spawn(move || {
+                let status = fetch_update_status(&current);
+                let _ = tx.send(status);
+            }) {
+            Ok(_) => {
+                self.receiver = Some(rx);
+                UpdateStatus::Checking
+            }
+            Err(error) => failed("Could not start the update check.", error),
+        }
     }
 
     /// Polls for a completed background update check without blocking.
@@ -65,30 +70,50 @@ impl UpdateChecker {
 }
 
 fn fetch_update_status(current: &Version) -> UpdateStatus {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
+    let config = ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT));
+    #[cfg(windows)]
+    let config = config.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    );
+    let agent = ureq::Agent::new_with_config(config.build());
 
     let mut response = match agent.get(VERSION_URL).call() {
         Ok(resp) => resp,
         Err(err) => {
-            return UpdateStatus::Failed(format!("Unable to check for updates: {err}"));
+            return failed("Could not reach the update service.", err);
         }
     };
 
-    match response.body_mut().read_to_string() {
+    read_version_body(response.body_mut(), current)
+}
+
+fn read_version_body(body: &mut ureq::Body, current: &Version) -> UpdateStatus {
+    match body
+        .with_config()
+        .limit(VERSION_BODY_LIMIT)
+        .read_to_string()
+    {
         Ok(body) => evaluate_remote_version(&body, current),
-        Err(err) => UpdateStatus::Failed(format!("Failed to read update response: {err}")),
+        Err(err) => failed("Could not read the update response.", err),
     }
 }
 
+fn failed(message: &str, error: impl std::fmt::Display) -> UpdateStatus {
+    eprintln!("{message} {error}");
+    UpdateStatus::Failed(message.to_owned())
+}
+
 /// Evaluates a raw remote version string against `current`.
-pub(crate) fn evaluate_remote_version(raw: &str, current: &Version) -> UpdateStatus {
-    match Version::parse(raw) {
-        Ok(remote) if remote > *current => UpdateStatus::Available { latest: remote },
+fn evaluate_remote_version(raw: &str, current: &Version) -> UpdateStatus {
+    match parse_release_version(raw) {
+        Ok(remote) if remote.cmp_precedence(current).is_gt() => {
+            UpdateStatus::Available { latest: remote }
+        }
         Ok(_) => UpdateStatus::UpToDate,
-        Err(err) => UpdateStatus::Failed(format!("Invalid remote version: {err}")),
+        Err(err) => failed("The update service returned an invalid version.", err),
     }
 }
 
@@ -98,18 +123,18 @@ mod tests {
 
     #[test]
     fn evaluate_remote_version_detects_newer_version() {
-        let current = Version::new(2, 0, 0, None);
+        let current = Version::new(2, 0, 0);
         assert_eq!(
             evaluate_remote_version("2.1.0\n", &current),
             UpdateStatus::Available {
-                latest: Version::new(2, 1, 0, None),
+                latest: Version::new(2, 1, 0),
             }
         );
     }
 
     #[test]
     fn evaluate_remote_version_reports_up_to_date_when_equal_or_older() {
-        let current = Version::new(2, 0, 0, None);
+        let current = Version::new(2, 0, 0);
         assert_eq!(
             evaluate_remote_version("2.0.0\n", &current),
             UpdateStatus::UpToDate
@@ -126,9 +151,33 @@ mod tests {
 
     #[test]
     fn evaluate_remote_version_reports_failed_on_invalid_body() {
-        let current = Version::new(2, 0, 0, None);
+        let current = Version::new(2, 0, 0);
         assert!(matches!(
             evaluate_remote_version("not-a-version", &current),
+            UpdateStatus::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn updater_uses_prerelease_precedence_and_ignores_build_metadata() {
+        let current = parse_release_version("2.0.0-rc.2+build.5").unwrap();
+        let latest = parse_release_version("2.0.0-rc.10").unwrap();
+        assert_eq!(
+            evaluate_remote_version("2.0.0-rc.10", &current),
+            UpdateStatus::Available { latest }
+        );
+        assert_eq!(
+            evaluate_remote_version("2.0.0-rc.2+build.10", &current),
+            UpdateStatus::UpToDate
+        );
+    }
+
+    #[test]
+    fn oversized_version_body_is_rejected_even_with_a_valid_prefix() {
+        let contents = format!("9.0.0{}", " ".repeat(VERSION_BODY_LIMIT as usize));
+        let mut body = ureq::Body::builder().data(contents);
+        assert!(matches!(
+            read_version_body(&mut body, &Version::new(2, 0, 0)),
             UpdateStatus::Failed(_)
         ));
     }
